@@ -2,7 +2,8 @@
 
 Go ports of the official CodinGame Java referees. Given the same seed and
 the same bot outputs, a ported referee plays the same game as the Java
-original. The players get the same input, and the game ends with the same
+original. Where CodinGame never published a referee (Tron Battle), the
+port follows a C# referee from eulerscheZahl's RefereeCollection instead. The players get the same input, and the game ends with the same
 outcome and scores. Lines that only feed the viewer don't need to match.
 
 ## Commands
@@ -16,6 +17,7 @@ on stdin and stdout, so local runners such as cg-brutaltester can use it.
 | `cg-coders-of-the-caribbean` | Coders of the Caribbean (league level 3) |
 | `cg-hypersonic` | Hypersonic (game versions 1-4) |
 | `cg-code-busters` | Code Busters (multiplayer puzzle, final league) |
+| `cg-tron-battle` | Tron Battle (from the RefereeCollection C# referee) |
 
 ```bash
 go install github.com/adamadair/codingame-referees/cmd/cg-game-of-drones@latest
@@ -33,6 +35,10 @@ go install github.com/adamadair/codingame-referees/cmd/cg-hypersonic@latest
 go install github.com/adamadair/codingame-referees/cmd/cg-code-busters@latest
 ```
 
+```bash
+go install github.com/adamadair/codingame-referees/cmd/cg-tron-battle@latest
+```
+
 Every command has `-h` for its parameters and usage.
 
 `-l <file>` appends errors to a log file as well as stderr. By default no
@@ -46,7 +52,7 @@ log file is written.
 | `internal/cli` | Shared command behaviour: `-l`, `-h` and exit codes |
 | `internal/games/*` | The ported game referees |
 | `internal/cgref` | Port of the framework embedded in the Java referees (`AbstractReferee`, `MultiReferee`) and its stdin/stdout protocol |
-| `internal/harness` | Plays the game runner's side of the protocol against a Java or Go referee, records the game and compares two games |
+| `internal/harness` | Plays the game runner's side of the protocol against a Java or Go referee (or a RefereeCollection C# referee's `###` protocol), records the game and compares two games |
 | `internal/jrandom` | `java.util.Random`, bit for bit |
 | `internal/jcollections` | Java `HashSet` iteration order |
 | `internal/jregex` | Writing Go patterns that match exactly what Java patterns match |
@@ -54,6 +60,7 @@ log file is written.
 | `internal/jprops` | `java.util.Properties.load` parsing rules |
 | `internal/jscanner` | `java.util.Scanner`'s `nextLine` and `nextInt`, used to read runner commands |
 | `internal/jstrings` | Java `String.split`, `parseInt`/`parseLong` (with Java's error messages), and UTF-16 `length()`/`substring()` |
+| `internal/dotnet` | .NET's seeded `System.Random`, `int.Parse` and en-US `ToUpper`, as mono runs them |
 
 ## Tests
 
@@ -65,6 +72,12 @@ The comparison tests need `java` and `javac` (JDK 21 is known to work) and
 the Java referee sources. They look for the sources in `../cg-java-referees`
 next to this repository, or in `$CG_JAVA_REFEREES`. Without them those tests
 are skipped.
+
+The Tron Battle comparison tests need `mono` and `mcs`, and the C# sources
+of eulerscheZahl's RefereeCollection in `../RefereeCollection` or
+`$CG_REFEREE_COLLECTION`. Without them those tests are skipped. mono runs
+with `LANG=en_US.UTF-8`, since the C# referee's results depend on the
+culture.
 
 `internal/cgref` is checked with a small toy game written twice: in
 `testdata/ToyGame.java`, appended at test time to a framework copy taken
@@ -147,6 +160,17 @@ to redirect a hard-coded Java log path at test time.
   parameter's parse loop always throws.
 - Copy message strings byte for byte: Code Busters' invalid-input text has
   a non-breaking space before `RELEASE`.
+- C# referees (RefereeCollection) have their own traps:
+  - `new Random(seed)` is Knuth's subtractive generator, and its setup
+    relies on wrapping `int` arithmetic. Use `internal/dotnet`, not
+    `jrandom`.
+  - `ToUpper()` and `int.Parse` use the current culture, so the referee's
+    results depend on `LANG`: under en-US `"rıght"` (dotless i) is
+    `RIGHT`, under `C.UTF-8` it is not, and Turkish rules would reject
+    `"right"`. The port follows en-US.
+  - `int.Parse` accepts surrounding white space and trailing NUL
+    characters.
+  - `Split(...)[0]` on a blank line throws, and the referee crashes.
 
 # List of Referees to Port
 1. Ghost in the cell
@@ -161,4 +185,4 @@ to redirect a hard-coded Java log path at test time.
 10. Hypersonic (ported: `cg-hypersonic`)
 11. Smash the Code
 12. The Great Escape
-13. Tron
+13. Tron (ported from the RefereeCollection C# referee: `cg-tron-battle`)

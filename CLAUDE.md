@@ -19,6 +19,11 @@ traps found so far. This file adds the working rules.
   sources in `../cg-java-referees` or `$CG_JAVA_REFEREES`. **They skip
   without them.** A skipped comparison means the port is not verified, so
   say so instead of reporting success.
+- Ports of C# referees from eulerscheZahl's RefereeCollection (where
+  CodinGame published none, such as Tron) are compared with the C#
+  referee instead: they need `mono`/`mcs` and the sources in
+  `../RefereeCollection` or `$CG_REFEREE_COLLECTION`, and skip without
+  them. See `internal/games/tronbattle`.
 - Every port needs a Java comparison test built on `internal/harness`:
   deterministic bots, a seed sweep, bad parameters, invalid output,
   timeouts and a replay from UINPUT. `internal/games/gameofdrones` is the
@@ -27,14 +32,16 @@ traps found so far. This file adds the working rules.
   their names claim.
 
 ## Rules
-- Never copy CodinGame code into this repository. Tests read, extract or
+- Never copy CodinGame (or RefereeCollection) code into this repository. Tests read, extract or
   patch the Java sources at test time (see `setupJava` in the Game of
   Drones tests and `buildToyJava` in cgref).
 - Test data derived from Java comes from a `testdata/Gen.java` generator
-  (see `internal/jprops`, `internal/jstrings`). Regenerate it with Java;
+  (see `internal/jprops`, `internal/jstrings`), and from .NET from a
+  `testdata/Gen.cs` run with mono (see `internal/dotnet`). Regenerate it with Java;
   never edit `expected.txt` by hand.
 - Where code goes:
-  - `internal/j*` reproduces Java library behaviour;
+  - `internal/j*` reproduces Java library behaviour, and
+    `internal/dotnet` .NET library behaviour;
   - `internal/cgref` is for referees built on the shared framework;
   - each game lives in `internal/games/<name>` with a command at
     `cmd/cg-<name>`, which has a `-h` help text and a `-l` log option.
