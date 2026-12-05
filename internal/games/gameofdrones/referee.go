@@ -271,3 +271,17 @@ func (r *Referee) dumpScores() {
 	dumpResponse(r.out, "SCORES", scores...)
 	r.finished = true
 }
+
+// SeedParams gives the parameters that play the game the referee draws by
+// default from seed, for cgarena's -seed. The Java referee takes its three
+// parameters by position (zones, drones, seed) and has no seed-only form;
+// by default it draws the drone count from the seed and uses two zones per
+// player, so these parameters reproduce that game.
+func SeedParams(seed int64, players int) []string {
+	drones := 3 + 2*int(jrandom.New(seed).NextIntN(5))
+	return []string{
+		"nbZones=" + strconv.Itoa(players*2),
+		"nbDrones=" + strconv.Itoa(drones),
+		"gameSeed=" + strconv.FormatInt(seed, 10),
+	}
+}

@@ -65,6 +65,12 @@ func TestMatchesMono(t *testing.T) {
 			got = append(got, fmt.Sprintf("int %d", v))
 		}
 		got = append(got, "upper x"+hex.EncodeToString([]byte(ToUpper(in))))
+		parts := Split(in)
+		line := fmt.Sprintf("split %d", len(parts))
+		for _, p := range parts {
+			line += " x" + hex.EncodeToString([]byte(p))
+		}
+		got = append(got, line)
 	}
 
 	if len(got) != len(expected) {
@@ -83,5 +89,23 @@ func TestParseIntErrors(t *testing.T) {
 	}
 	if _, err := ParseInt("abc"); err != ErrFormat {
 		t.Errorf("format: %v", err)
+	}
+}
+
+func TestLineReader(t *testing.T) {
+	r := NewLineReader(strings.NewReader("a\nb\r\nc\rd\n\ne"))
+	var got []string
+	for {
+		l, ok, err := r.ReadLine()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			break
+		}
+		got = append(got, l)
+	}
+	if want := []string{"a", "b", "c", "d", "", "e"}; strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

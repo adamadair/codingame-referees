@@ -3,25 +3,20 @@ package tronbattle
 import (
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/adamadair/codingame-referees/internal/dotnet"
 )
 
-// Board is TronReferee.Board. The C# Tick plays a whole round; here it is
-// split into startRound, input and move so that the runner can ask for one
-// player at a time. Draw (the PNG frames) is not ported.
+// Board is TronReferee.Board. Draw (the PNG frames written when a folder
+// is given on the command line) is not ported.
 type Board struct {
 	activePlayers []*Player
 	deadPlayers   []*Player
 	playerCount   int
 	Grid          [WIDTH][HEIGHT]int
-
-	random *dotnet.Random
-	round  int
-	// turnOrder is Tick's activePlayers.ToList(): the players still to move
-	// this round, in seat order. A player removed during the round keeps
-	// its place, so it doesn't change who moves; only the mover can die.
-	turnOrder []*Player
+	round         int
 }
 
 const (
@@ -29,60 +24,70 @@ const (
 	HEIGHT = 20
 )
 
-// NewBoard is the Board constructor. C# replaces its static Random with
-// new Random(seed) only when seed >= 0; the caller always gives a seed
-// here (see Referee.initGame).
-func NewBoard(playerCount int, seed int32) *Board {
-	b := &Board{random: dotnet.NewRandom(seed)}
+// NewBoard is the Board constructor. random is the static Board.random,
+// which the referee replaces with new Random(seed) when seed >= 0 and
+// otherwise keeps from game to game.
+func NewBoard(playerCount int, random *dotnet.Random) *Board {
+	b := &Board{}
 	b.playerCount = playerCount
 	for i := 0; i < playerCount; i++ {
-		b.activePlayers = append(b.activePlayers, newPlayer(i, b.random, b))
+		b.activePlayers = append(b.activePlayers, newPlayer(i, random, b))
 	}
 	return b
 }
 
-// startRound begins one call of Tick: it snapshots the active players.
-func (b *Board) startRound() {
-	b.turnOrder = slices.Clone(b.activePlayers)
-}
-
-// endRound is the end of Tick.
-func (b *Board) endRound() { b.round++ }
-
-// input is what Tick prints between "###Input" and "###Output" for p.
-func (b *Board) input(p *Player) []string {
-	lines := []string{fmt.Sprintf("%d %d", b.playerCount, p.ID)}
-	for i := 0; i < b.playerCount; i++ {
-		var toPrint *Player
-		for _, pl := range b.activePlayers {
-			if pl.ID == i {
-				toPrint = pl
-				break
+// Tick plays one round: each player still in the game at its start moves
+// once, in seat order. It returns errEndOfInput when a player's line is
+// missing, where C# crashes on null.Split.
+func (b *Board) Tick(con *console) error {
+	for _, p := range slices.Clone(b.activePlayers) {
+		con.WriteLine("###Input " + strconv.Itoa(p.ID))
+		con.WriteLine(fmt.Sprintf("%d %d", b.playerCount, p.ID))
+		for i := 0; i < b.playerCount; i++ {
+			var toPrint *Player
+			for _, pl := range b.activePlayers {
+				if pl.ID == i {
+					toPrint = pl
+					break
+				}
+			}
+			if toPrint == nil {
+				con.WriteLine("-1 -1 -1 -1")
+			} else {
+				con.WriteLine(toPrint.String())
 			}
 		}
-		if toPrint == nil {
-			lines = append(lines, "-1 -1 -1 -1")
-		} else {
-			lines = append(lines, toPrint.String())
-		}
-	}
-	return lines
-}
+		con.WriteLine("###Output " + strconv.Itoa(p.ID) + " 1")
 
-// move is the rest of Tick's loop body for p, given the word the player
-// sent; a timeout is passed as ok == false and loses like an invalid move.
-func (b *Board) move(p *Player, action string, ok bool) {
-	if !ok || !p.Move(action, b) {
-		b.activePlayers = slices.DeleteFunc(b.activePlayers, func(q *Player) bool { return q == p })
-		b.deadPlayers = append(b.deadPlayers, p)
-		for x := 0; x < WIDTH; x++ {
-			for y := 0; y < HEIGHT; y++ {
-				if b.Grid[x][y] == p.ID+1 {
-					b.Grid[x][y] = 0
+		line, err := con.ReadLine()
+		if err != nil {
+			return err
+		}
+		var words []string
+		for _, w := range strings.Split(line, " ") {
+			if w != "" {
+				words = append(words, w)
+			}
+		}
+		if len(words) == 0 {
+			// Split(" ", RemoveEmptyEntries)[0] on a blank line.
+			panic("System.IndexOutOfRangeException: Index was outside the bounds of the array.")
+		}
+		action := words[0]
+		if !p.Move(action, b) {
+			b.activePlayers = slices.DeleteFunc(b.activePlayers, func(q *Player) bool { return q == p })
+			b.deadPlayers = append(b.deadPlayers, p)
+			for x := 0; x < WIDTH; x++ {
+				for y := 0; y < HEIGHT; y++ {
+					if b.Grid[x][y] == p.ID+1 {
+						b.Grid[x][y] = 0
+					}
 				}
 			}
 		}
 	}
+	b.round++
+	return nil
 }
 
 // Play reports whether another round is played. It is only checked
@@ -92,16 +97,16 @@ func (b *Board) Play() bool {
 	return len(b.activePlayers) > 1
 }
 
-// DeclareWinner returns the player IDs that "###End" prints, winner first:
-// the survivors in seat order, then the dead, last to die first.
-func (b *Board) DeclareWinner() []int {
+// DeclareWinner prints the ranking, winner first: the survivors in
+// reverse seat order, then the dead, last to die first.
+func (b *Board) DeclareWinner(con *console) {
 	b.deadPlayers = append(b.deadPlayers, b.activePlayers...)
 	slices.Reverse(b.deadPlayers)
-	ids := make([]int, len(b.deadPlayers))
+	ids := make([]string, len(b.deadPlayers))
 	for i, d := range b.deadPlayers {
-		ids[i] = d.ID
+		ids[i] = strconv.Itoa(d.ID)
 	}
-	return ids
+	con.WriteLine("###End " + strings.Join(ids, " "))
 }
 
 // Player is TronReferee.Player.

@@ -20,7 +20,7 @@ func fail(in io.Reader, out io.Writer) error {
 	return errors.New("input ended before the game was over")
 }
 
-func run(play Play, args ...string) (int, string, string) {
+func runTest(play Play, args ...string) (int, string, string) {
 	var out, errOut strings.Builder
 	code := Run("test-referee", testUsage, play, args, strings.NewReader(""), &out, &errOut)
 	return code, out.String(), errOut.String()
@@ -28,7 +28,7 @@ func run(play Play, args ...string) (int, string, string) {
 
 func TestHelp(t *testing.T) {
 	for _, arg := range []string{"-h", "-help", "--help"} {
-		code, _, help := run(ok, arg)
+		code, _, help := runTest(ok, arg)
 		if code != 0 {
 			t.Errorf("%s: exit %d, want 0", arg, code)
 		}
@@ -41,17 +41,17 @@ func TestHelp(t *testing.T) {
 }
 
 func TestBadArguments(t *testing.T) {
-	if code, _, _ := run(ok, "-x"); code != 2 {
+	if code, _, _ := runTest(ok, "-x"); code != 2 {
 		t.Errorf("unknown flag: exit %d, want 2", code)
 	}
-	if code, _, _ := run(ok, "extra"); code != 2 {
+	if code, _, _ := runTest(ok, "extra"); code != 2 {
 		t.Errorf("extra argument: exit %d, want 2", code)
 	}
 }
 
 func TestNormalGame(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "referee.log")
-	code, out, _ := run(ok, "-l", log)
+	code, out, _ := runTest(ok, "-l", log)
 	if code != 0 || out != "[[SCORES] 1]\n0 1\n" {
 		t.Errorf("exit %d, output %q", code, out)
 	}
@@ -65,7 +65,7 @@ func TestNormalGame(t *testing.T) {
 func TestLogFileOnError(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "referee.log")
 	for range 2 {
-		code, _, errOut := run(fail, "-l", log)
+		code, _, errOut := runTest(fail, "-l", log)
 		if code != 1 {
 			t.Fatalf("exit %d, want 1", code)
 		}
@@ -87,7 +87,7 @@ func TestLogFileOnError(t *testing.T) {
 func TestNoLogFileByDefault(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
-	if code, _, _ := run(fail); code != 1 {
+	if code, _, _ := runTest(fail); code != 1 {
 		t.Fatalf("exit %d, want 1", code)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {

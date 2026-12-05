@@ -241,7 +241,10 @@ func scenarios() []scenario {
 		scenario{name: "seed_zero", players: 2, params: []string{"seed=0"}, strategies: all},
 		scenario{name: "seed_max", players: 2, params: []string{"seed=2147483647"}, strategies: all},
 		scenario{name: "seed_plus", players: 2, params: []string{"seed=+7"}, strategies: all},
-		scenario{name: "seed_spaces", players: 3, params: []string{"seed= 9 "}, strategies: all},
+		scenario{name: "seed_space_nbsp", players: 3, params: []string{"seed=\u00a09"}, strategies: all, crash: true},
+		scenario{name: "seed_trailing_space", players: 3, params: []string{"seed=9 "}, strategies: all},
+		scenario{name: "seed_two_words", players: 2, params: []string{"seed=9 x"}, strategies: all},
+		scenario{name: "seed_double_space", players: 2, params: []string{"seed= 9"}, strategies: all, crash: true},
 		scenario{name: "seed_leading_zeros", players: 2, params: []string{"seed=0042"}, strategies: all},
 		scenario{name: "seed_mseed", players: 2, params: []string{"seed=161803398"}, strategies: all},
 		scenario{name: "seed_bad", players: 2, params: []string{"seed=abc"}, strategies: all, crash: true},
@@ -249,18 +252,14 @@ func scenarios() []scenario {
 		scenario{name: "seed_empty", players: 2, params: []string{"seed="}, strategies: all, crash: true},
 		scenario{name: "seed_hex", players: 2, params: []string{"seed=0x10"}, strategies: all, crash: true},
 
-		scenario{name: "timeout_first_turn", players: 2, params: []string{"seed=11"}, strategies: all,
-			scripts: map[int]map[int]string{0: {0: "timeout"}}},
-		scenario{name: "timeout_later", players: 3, params: []string{"seed=12"}, strategies: all,
-			scripts: map[int]map[int]string{1: {5: "timeout"}}},
-		scenario{name: "timeouts_end_game", players: 3, params: []string{"seed=13"}, strategies: all,
-			scripts: map[int]map[int]string{0: {3: "timeout"}, 1: {3: "timeout"}}},
+		scenario{name: "two_out_in_one_turn", players: 3, params: []string{"seed=13"}, strategies: all,
+			scripts: map[int]map[int]string{0: {3: "STOP"}, 1: {3: "STOP"}}},
 		scenario{name: "everyone_dies_in_round", players: 3, params: []string{"seed=14"}, strategies: all,
 			scripts: map[int]map[int]string{0: {2: "NO"}, 1: {2: "NO"}, 2: {2: "NO"}}},
 		scenario{name: "blank_line", players: 2, params: []string{"seed=15"}, strategies: all,
 			scripts: map[int]map[int]string{1: {1: ""}}, crash: true},
 		scenario{name: "spaces_line", players: 2, params: []string{"seed=16"}, strategies: all,
-			scripts: map[int]map[int]string{0: {2: "   "}}, crash: true},
+			scripts: map[int]map[int]string{0: {0: "   "}}, crash: true},
 		scenario{name: "tab_line", players: 2, params: []string{"seed=17"}, strategies: all,
 			scripts: map[int]map[int]string{0: {2: "\t"}}},
 		scenario{name: "dotless_i", players: 2, params: []string{"seed=18"}, strategies: []string{"straight"},
@@ -270,39 +269,30 @@ func scenarios() []scenario {
 }
 
 type stats struct {
-	games, moves, timeouts, invalid, crashes, accepted, allDead, clears atomic.Int64
+	games, moves, invalid, crashes, accepted, allDead atomic.Int64
 }
 
-// goReferee runs the port and gathers statistics from its final board.
+// goReferee runs the port and gathers statistics from its finished games.
 func goReferee(clock int64, st *stats) func(io.Reader, io.Writer, io.Writer) {
 	return func(in io.Reader, out, errOut io.Writer) {
 		r := &Referee{Clock: func() int64 { return clock }}
 		if err := r.Run(in, out); err != nil {
 			fmt.Fprintln(errOut, err)
 		}
-		if st != nil && r.done {
-			st.games.Add(1)
-			if len(r.board.activePlayers) == 0 {
-				st.allDead.Add(1)
+		if st != nil {
+			for _, b := range r.boards {
+				st.games.Add(1)
+				if len(b.activePlayers) == 0 {
+					st.allDead.Add(1)
+				}
 			}
 		}
 	}
 }
 
-// gameEvents drops the runner-only events, which the C# referee has no
-// counterpart for.
-func gameEvents(t *harness.Transcript) *harness.Transcript {
-	c := *t
-	c.Events = slices.DeleteFunc(slices.Clone(t.Events), func(e harness.Event) bool {
-		return e.Kind == "INFO" || e.Kind == "UINPUT"
-	})
-	return &c
-}
-
 // compare checks a game, or for a crash, that both referees stopped
 // without a ranking after the same events.
 func compare(s scenario, want, got *harness.Transcript) error {
-	got = gameEvents(got)
 	if !s.crash {
 		return harness.Compare(want, got)
 	}
@@ -316,19 +306,17 @@ func compare(s scenario, want, got *harness.Transcript) error {
 // countEvents gathers statistics from a transcript: how players lost.
 func countEvents(t *harness.Transcript, st *stats) {
 	for i, e := range t.Events {
-		switch e.Kind {
-		case "TIMEOUT":
-			st.timeouts.Add(1)
-		case "OUTPUT":
-			st.moves.Add(1)
-			// The first word, split on spaces only, as the referee reads it.
-			word := slices.DeleteFunc(strings.Split(e.Lines[0], " "), func(w string) bool { return w == "" })
-			valid := len(word) > 0 && slices.Contains(directions, dotnet.ToUpper(word[0]))
-			if !valid {
-				st.invalid.Add(1)
-			} else if !slices.Contains(directions, word[0]) && !died(t.Events[i+1:], e.Player) {
-				st.accepted.Add(1)
-			}
+		if e.Kind != "OUTPUT" {
+			continue
+		}
+		st.moves.Add(1)
+		// The first word, split on spaces only, as the referee reads it.
+		word := slices.DeleteFunc(strings.Split(e.Lines[0], " "), func(w string) bool { return w == "" })
+		valid := len(word) > 0 && slices.Contains(directions, dotnet.ToUpper(word[0]))
+		if !valid {
+			st.invalid.Add(1)
+		} else if !slices.Contains(directions, word[0]) && !died(t.Events[i+1:], e.Player) {
+			st.accepted.Add(1)
 		}
 	}
 }
@@ -343,6 +331,8 @@ func died(rest []harness.Event, p int) bool {
 	return true
 }
 
+// TestMatchesCSharp plays the same bots against both referees, one game
+// per process as cgarena -o does.
 func TestMatchesCSharp(t *testing.T) {
 	requireCSharp(t)
 	ctx := context.Background()
@@ -351,8 +341,8 @@ func TestMatchesCSharp(t *testing.T) {
 		for i, s := range scenarios() {
 			t.Run(s.name, func(t *testing.T) {
 				t.Parallel()
-				want, _ := harness.RunCollectionCommand(ctx, harness.MonoCommand(ctx, csharpExe), s.config(int64(i)), []string{"TIMEOUT"})
-				got, _ := harness.RunFunc(ctx, goReferee(0, &st), s.config(int64(i)))
+				want, _ := harness.RunCollectionCommand(ctx, harness.MonoCommand(ctx, csharpExe), s.config(int64(i)))
+				got, _ := harness.RunCollectionFunc(ctx, goReferee(0, &st), s.config(int64(i)))
 				finished := want.Finished
 				if err := compare(s, want, got); err != nil {
 					t.Fatal(err)
@@ -365,9 +355,9 @@ func TestMatchesCSharp(t *testing.T) {
 			})
 		}
 	})
-	t.Logf("games %d, moves %d, timeouts %d, invalid words %d, odd spellings accepted %d, all dead at the end %d, crashes %d",
-		st.games.Load(), st.moves.Load(), st.timeouts.Load(), st.invalid.Load(), st.accepted.Load(), st.allDead.Load(), st.crashes.Load())
-	for name, n := range map[string]int64{"timeout": st.timeouts.Load(), "invalid word": st.invalid.Load(),
+	t.Logf("games %d, moves %d, invalid words %d, odd spellings accepted %d, all dead at the end %d, crashes %d",
+		st.games.Load(), st.moves.Load(), st.invalid.Load(), st.accepted.Load(), st.allDead.Load(), st.crashes.Load())
+	for name, n := range map[string]int64{"invalid word": st.invalid.Load(),
 		"odd spelling": st.accepted.Load(), "all-dead ending": st.allDead.Load(), "crash": st.crashes.Load()} {
 		if n == 0 {
 			t.Errorf("no %s happened; the scenarios don't exercise it", name)
@@ -375,68 +365,52 @@ func TestMatchesCSharp(t *testing.T) {
 	}
 }
 
-// TestReplayFromUINPUT plays games without a seed (and with a negative
-// one), then checks that the seed printed in UINPUT replays them, in Go and
-// in C#.
-func TestReplayFromUINPUT(t *testing.T) {
-	requireCSharp(t)
-	ctx := context.Background()
-	for i, c := range []struct {
-		clock  int64
-		params []string
-	}{{1733000000123, nil}, {42, []string{"seed=-5"}}, {1<<31 + 77, nil}} {
-		s := scenario{players: 3, params: c.params, strategies: []string{"space", "random", "straight"}}
-		first, err := harness.RunFunc(ctx, goReferee(c.clock, nil), s.config(int64(i)))
-		if err != nil || !first.Finished {
-			t.Fatalf("clock %d: %v", c.clock, err)
-		}
-		var uinput []string
-		for _, e := range first.Events {
-			if e.Kind == "UINPUT" {
-				uinput = e.Lines
-			}
-		}
-		if len(uinput) != 1 || uinput[0] != "seed="+strconv.FormatInt(c.clock&0x7fffffff, 10) {
-			t.Fatalf("clock %d: UINPUT %q", c.clock, uinput)
-		}
-		s.params = uinput
-		replay, _ := harness.RunFunc(ctx, goReferee(0, nil), s.config(int64(i)))
-		if err := harness.Compare(first, replay); err != nil {
-			t.Fatalf("clock %d: Go replay: %v", c.clock, err)
-		}
-		cs, _ := harness.RunCollectionCommand(ctx, harness.MonoCommand(ctx, csharpExe), s.config(int64(i)), []string{"TIMEOUT"})
-		if err := harness.Compare(cs, gameEvents(first)); err != nil {
-			t.Fatalf("clock %d: C# replay: %v", c.clock, err)
-		}
-	}
+// streams are whole inputs fed to both referees at once, whatever they
+// print. Player lines left over when a game ends are read as commands, by
+// both. crash says whether the Go referee returns an error (C# always
+// crashes when its input ends).
+var streams = []struct {
+	name  string
+	in    string
+	crash bool
+}{
+	{"two_games_one_seed", "###Seed 5\n###Start 2\n" + strings.Repeat("UP\nLEFT\n", 20) + "###Start 2\n" + strings.Repeat("down\nRIGHT\n", 20), false},
+	// After a seeded game, ###Seed -1 keeps the static Random going.
+	{"random_continues", "###Seed 8\n###Start 3\n" + strings.Repeat("LEFT\nUP\nRIGHT\n", 9) + "###Seed -1\n###Start 4\n" + strings.Repeat("UP\n", 80), false},
+	{"ignored_lines", "\nhello\n ###Start 2\n###start 2\n###Seed\t7\n###Start\u00a02\n" + strings.Repeat("rıght\nUP x\n", 12), false},
+	{"line_ends", "###Seed 3\r\n###Start 2\rUP\rUP\r\nLEFT\nſ\n" + strings.Repeat("DOWN\r", 30), false},
+	{"seed_two_numbers", "###Seed 4 9\n###Start 2 7\n" + strings.Repeat("LEFT\n", 40), false},
+	{"small_counts", "###Seed 1\n###Start 0\n###Start 1\n###Start -3\n###Start 2\nUP\nUP\n", true},
+	{"nul_after_number", "###Seed 6\x00\n###Start 2\x00\x00\n" + strings.Repeat("UP\n", 30), false},
+	{"no_seed_number", "###Seed\n###Start 2\n", true},
+	{"no_start_number", "###Seed 2\n###Start\n", true},
+	{"bad_start_number", "###Seed 2\n###Start two\n", true},
+	{"blank_player_line", "###Seed 2\n###Start 2\nUP\n \n", true},
+	{"input_ends_mid_game", "###Seed 2\n###Start 3\nUP\nUP\n", true},
+	{"just_end_of_input", "", false},
 }
 
-// TestNextPlayerInfo checks what only the runner protocol has: each
-// NEXT_PLAYER_INFO names the player whose input it follows, expects one
-// line, and allows 1000 ms in the first round and 100 ms after.
-func TestNextPlayerInfo(t *testing.T) {
-	s := scenario{players: 3, params: []string{"seed=3"}, strategies: []string{"space"}}
-	tr, err := harness.RunFunc(context.Background(), goReferee(0, nil), s.config(0))
-	if err != nil || !tr.Finished {
-		t.Fatal(err)
-	}
-	var turns int
-	for i, e := range tr.Events {
-		if e.Kind != "INFO" {
-			continue
-		}
-		in := tr.Events[i-1]
-		want := "100"
-		if turns < 3 {
-			want = "1000"
-		}
-		if in.Kind != "INPUT" || e.Lines[0] != strconv.Itoa(e.Player) || e.Lines[1] != "1" || e.Lines[2] != want ||
-			!strings.HasSuffix(in.Lines[0], " "+e.Lines[0]) {
-			t.Fatalf("turn %d: input %v, info %q", turns, in, e.Lines)
-		}
-		turns++
-	}
-	if turns < 20 {
-		t.Errorf("only %d turns", turns)
+// TestStreamsMatchCSharp compares the whole output of both referees for
+// fixed inputs, including several games in one process.
+func TestStreamsMatchCSharp(t *testing.T) {
+	requireCSharp(t)
+	for _, c := range streams {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := harness.MonoCommand(context.Background(), csharpExe)
+			cmd.Stdin = strings.NewReader(c.in)
+			var want, stderr strings.Builder
+			cmd.Stdout, cmd.Stderr = &want, &stderr
+			_ = cmd.Run() // always crashes at the end of its input
+			var got strings.Builder
+			err := (&Referee{}).Run(strings.NewReader(c.in), &got)
+			if got.String() != want.String() {
+				t.Fatalf("output differs\nC#:\n%s\nGo:\n%s\nC# stderr:\n%s", want.String(), got.String(), stderr.String())
+			}
+			if (err != nil) != c.crash {
+				t.Fatalf("Go error %v, want crash=%v\nC# stderr:\n%s", err, c.crash, stderr.String())
+			}
+			t.Logf("%d output lines, %d games", strings.Count(want.String(), "\n"), strings.Count(want.String(), "###End"))
+		})
 	}
 }

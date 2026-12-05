@@ -1,6 +1,10 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -32,5 +36,45 @@ func TestCrashExitsWithError(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "[[SCORES]") || !strings.Contains(errOut.String(), "mines is null") {
 		t.Errorf("stdout %q\nstderr %q", out.String(), errOut.String())
+	}
+}
+
+// TestArenaMode plays one game the way cgarena runs the referee: a bot that
+// echoes its input (and so sends invalid moves) against one that exits at
+// once (and so times out).
+func TestArenaMode(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "match_0.json")
+	args := []string{"-p1", "cat", "-p2", "true", "-seed", "42", "-l", log}
+	var out, errOut strings.Builder
+	if code := cli.RunArena("cg-coders-of-the-caribbean", usage, caribbean.Run, cli.Arena{}, args, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	if len(lines) < 3 || !strings.Contains(out.String(), "\nseed=42\n") {
+		t.Fatalf("stdout %q", out.String())
+	}
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var game struct {
+		Scores map[string]int `json:"scores"`
+	}
+	if err := json.Unmarshal(data, &game); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		if want := lines[i]; want != fmt.Sprint(game.Scores[fmt.Sprint(i)]) || len(game.Scores) != 2 {
+			t.Errorf("player %d: stdout score %s, JSON log scores %v", i, want, game.Scores)
+		}
+	}
+}
+
+func TestArenaModeArguments(t *testing.T) {
+	for _, args := range [][]string{{"-p1", "cat"}, {"-p1", "cat", "-p2", "cat", "-seed", "x"}, {"-seed", "4"}} {
+		var out, errOut strings.Builder
+		if code := cli.RunArena("cg-coders-of-the-caribbean", usage, caribbean.Run, cli.Arena{}, args, strings.NewReader(""), &out, &errOut); code != 2 {
+			t.Errorf("%q: exit %d, want 2", args, code)
+		}
 	}
 }

@@ -7,19 +7,16 @@
 // sends an unknown direction is out, and its walls disappear. The last one
 // left wins.
 //
-// The C# referee speaks its own "###" protocol. This port speaks the
-// CodinGame runner protocol instead, like the other commands here, and
-// gives players the same input and the same ranking for the same seed.
-// What the runner protocol adds:
+// Like the C# referee, it speaks the "old referee" protocol that
+// cg-brutaltester -o and cgarena -o use:
 //
-//   - The seed comes from the "seed" game parameter. Without it (or when
-//     it is negative, which C# treats as "no seed"), a seed is drawn from
-//     the clock instead of using an unseeded Random, so that the game can
-//     be replayed from UINPUT.
-//   - A timeout loses like an invalid move; the C# referee has no
-//     timeouts.
-//   - SCORES ranks the players: the winner gets playerCount-1, the next
-//     one playerCount-2, and so on, following "###End".
+//	referee <- "###Seed <seed>" (optional), "###Start <players>"
+//	referee -> "###Input <player>", the player's input lines,
+//	           "###Output <player> 1"
+//	referee <- the player's line
+//	referee -> "###End <ranking, winner first>"
+//
+// Given the same input lines it prints the same output lines.
 package tronbattle
 
 import (
@@ -27,27 +24,24 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"runtime/debug"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/adamadair/codingame-referees/internal/dotnet"
-	"github.com/adamadair/codingame-referees/internal/jprops"
 )
 
-// Referee plays one game. The zero value is ready to use.
+// Referee is TronReferee.Main. The zero value is ready to use.
 type Referee struct {
-	// Clock returns the time in milliseconds, which picks the seed when the
-	// runner sends none. Nil means the current time.
+	// Clock returns the time in milliseconds. It seeds the static Random
+	// that games without a seed use, where C# uses new Random(). Nil means
+	// the current time.
 	Clock func() int64
 
-	board   *Board
-	seed    int32
-	current *Player
-	out     *bufio.Writer
-	done    bool
+	// random is the static Board.random. It survives from game to game,
+	// and "###Start" replaces it when the last "###Seed" was >= 0.
+	random *dotnet.Random
+	// boards holds the finished games, for tests.
+	boards []*Board
 }
 
 // PanicError reports a panic inside the referee, where C# would have
@@ -59,76 +53,99 @@ type PanicError struct {
 
 func (e *PanicError) Error() string { return fmt.Sprintf("panic: %v\n%s", e.Value, e.Stack) }
 
-// Run plays one game with a default Referee.
+// errEndOfInput is a player's line missing: C# crashes on null.Split.
+var errEndOfInput = errors.New("System.NullReferenceException: input ended during a game")
+
+// Run plays games with a default Referee.
 func Run(in io.Reader, out io.Writer) error {
 	return (&Referee{}).Run(in, out)
 }
 
-var headerPattern = regexp.MustCompile(`^\[\[([A-Z_]+)\] ?([0-9]+)\]$`)
+// console is the referee's Console: line input as Console.ReadLine reads it,
+// and output flushed after every line, as cgarena needs.
+type console struct {
+	in  *dotnet.LineReader
+	out *bufio.Writer
+}
 
-// Run reads the runner's commands from in and writes the referee's answers
-// to out. It returns nil once the scores are printed, and an error when the
-// referee stops without them: malformed or truncated input, a bad seed, or
-// a crash the C# referee also has (an empty output line).
+func (c *console) WriteLine(s string) {
+	c.out.WriteString(s)
+	c.out.WriteByte('\n')
+	c.out.Flush()
+}
+
+func (c *console) ReadLine() (string, error) {
+	line, ok, err := c.in.ReadLine()
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", errEndOfInput
+	}
+	return line, nil
+}
+
+// Run reads commands from in and plays a game for each "###Start", until
+// the input ends. Lines other than "###Seed" and "###Start" are ignored.
+//
+// It returns nil when the input ends between games; C# crashes there with
+// a NullReferenceException, after the game is over. It returns an error
+// where C# crashes during a game: a bad number after "###Seed" or
+// "###Start", or a player line that is missing or blank.
 func (r *Referee) Run(in io.Reader, out io.Writer) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			err = &PanicError{Value: p, Stack: debug.Stack()}
 		}
 	}()
-	r.out = bufio.NewWriter(out)
-	lr := &lineReader{r: bufio.NewReader(in)}
-	for !r.done {
-		line, err := lr.next()
+	con := &console{in: dotnet.NewLineReader(in), out: bufio.NewWriter(out)}
+	seed := int32(-1)
+	for {
+		line, ok, err := con.in.ReadLine()
 		if err != nil {
 			return err
 		}
-		m := headerPattern.FindStringSubmatch(line)
-		if m == nil {
-			return fmt.Errorf("malformed command %q", line)
+		if !ok {
+			return nil
 		}
-		n, err := strconv.Atoi(m[2])
-		if err != nil {
-			return fmt.Errorf("malformed command %q", line)
-		}
-		lines := make([]string, n)
-		for i := range lines {
-			if lines[i], err = lr.next(); err != nil {
+		lineParts := dotnet.Split(line)
+		switch lineParts[0] {
+		case "###Seed":
+			if seed, err = parseArg(lineParts); err != nil {
 				return err
 			}
-		}
-		switch m[1] {
-		case "INIT":
-			err = r.initGame(lines)
-		case "GET_GAME_INFO":
-			r.getGameInfo()
-		case "SET_PLAYER_OUTPUT":
-			err = r.setPlayerOutput(lines)
-		case "SET_PLAYER_TIMEOUT":
-			err = r.setPlayerTimeout()
-		default:
-			err = fmt.Errorf("unknown command %q", m[1])
-		}
-		if err != nil {
-			return err
+		case "###Start":
+			playerCount, err := parseArg(lineParts)
+			if err != nil {
+				return err
+			}
+			if seed >= 0 {
+				r.random = dotnet.NewRandom(seed)
+			} else if r.random == nil {
+				r.random = dotnet.NewRandom(int32(r.clock() & 0x7fffffff))
+			}
+			board := NewBoard(int(playerCount), r.random)
+			for board.Play() {
+				if err := board.Tick(con); err != nil {
+					return err
+				}
+			}
+			board.DeclareWinner(con)
+			r.boards = append(r.boards, board)
 		}
 	}
-	return nil
 }
 
-// lineReader splits the input on '\n', dropping a '\r' before it.
-type lineReader struct{ r *bufio.Reader }
-
-func (l *lineReader) next() (string, error) {
-	s, err := l.r.ReadString('\n')
-	if err != nil && (err != io.EOF || s == "") {
-		if err == io.EOF {
-			return "", errors.New("input ended before the game was over")
-		}
-		return "", err
+// parseArg is int.Parse(lineParts[1]).
+func parseArg(lineParts []string) (int32, error) {
+	if len(lineParts) < 2 {
+		return 0, errors.New("System.IndexOutOfRangeException: Index was outside the bounds of the array.")
 	}
-	s = strings.TrimSuffix(s, "\n")
-	return strings.TrimSuffix(s, "\r"), nil
+	v, err := dotnet.ParseInt(lineParts[1])
+	if err != nil {
+		return 0, fmt.Errorf("%s %q: %w", lineParts[0], lineParts[1], err)
+	}
+	return v, nil
 }
 
 func (r *Referee) clock() int64 {
@@ -136,118 +153,4 @@ func (r *Referee) clock() int64 {
 		return r.Clock()
 	}
 	return time.Now().UnixMilli()
-}
-
-// initGame is "###Seed" and "###Start": the player count, then the game
-// parameters as properties lines.
-func (r *Referee) initGame(lines []string) error {
-	if r.board != nil {
-		return errors.New("INIT sent twice")
-	}
-	if len(lines) == 0 {
-		return errors.New("INIT without a player count")
-	}
-	playerCount, err := dotnet.ParseInt(lines[0])
-	if err != nil {
-		return fmt.Errorf("player count %q: %w", lines[0], err)
-	}
-	props := jprops.New()
-	for _, l := range lines[1:] {
-		if err := props.Load(l); err != nil {
-			return err
-		}
-	}
-	seed := int32(-1)
-	if s, ok := props.Get("seed"); ok {
-		// int.Parse(lineParts[1]): a bad seed crashes the C# referee.
-		if seed, err = dotnet.ParseInt(s); err != nil {
-			return fmt.Errorf("seed %q: %w", s, err)
-		}
-	}
-	if seed < 0 {
-		seed = int32(r.clock() & 0x7fffffff)
-	}
-	r.seed = seed
-	r.board = NewBoard(int(playerCount), seed)
-	return nil
-}
-
-// getGameInfo asks the next player of the round to move, starting a new
-// round (Main's "while (board.Play()) board.Tick()") when the last one is
-// over, or prints the result when the game is.
-func (r *Referee) getGameInfo() {
-	b := r.board
-	if b == nil {
-		panic("GET_GAME_INFO before INIT")
-	}
-	if len(b.turnOrder) == 0 {
-		if r.current != nil {
-			b.endRound()
-		}
-		if !b.Play() {
-			r.declareWinner()
-			return
-		}
-		b.startRound()
-	}
-	r.current = b.turnOrder[0]
-	b.turnOrder = b.turnOrder[1:]
-	timeout := "100"
-	if b.round == 0 {
-		timeout = "1000"
-	}
-	r.dump("NEXT_PLAYER_INPUT", b.input(r.current)...)
-	r.dump("NEXT_PLAYER_INFO", strconv.Itoa(r.current.ID), "1", timeout)
-}
-
-// setPlayerOutput reads the player's line like Tick: the first word,
-// splitting on spaces only.
-func (r *Referee) setPlayerOutput(lines []string) error {
-	if r.current == nil {
-		return errors.New("SET_PLAYER_OUTPUT before GET_GAME_INFO")
-	}
-	if len(lines) == 0 {
-		return errors.New("SET_PLAYER_OUTPUT without a line")
-	}
-	var words []string
-	for _, w := range strings.Split(lines[0], " ") {
-		if w != "" {
-			words = append(words, w)
-		}
-	}
-	if len(words) == 0 {
-		// Split(...)[0] on a blank line.
-		panic("System.IndexOutOfRangeException: Index was outside the bounds of the array.")
-	}
-	r.board.move(r.current, words[0], true)
-	return nil
-}
-
-func (r *Referee) setPlayerTimeout() error {
-	if r.current == nil {
-		return errors.New("SET_PLAYER_TIMEOUT before GET_GAME_INFO")
-	}
-	r.board.move(r.current, "", false)
-	return nil
-}
-
-// declareWinner prints the seed that replays the game and the ranking as
-// scores.
-func (r *Referee) declareWinner() {
-	ranking := r.board.DeclareWinner()
-	scores := make([]string, len(ranking)) // empty for a negative count, like C#
-	for rank, id := range ranking {
-		scores[id] = fmt.Sprintf("%d %d", id, len(ranking)-1-rank)
-	}
-	r.dump("UINPUT", "seed="+strconv.Itoa(int(r.seed)))
-	r.dump("SCORES", scores...)
-	r.done = true
-}
-
-func (r *Referee) dump(id string, lines ...string) {
-	r.out.WriteString("[[" + id + "] " + strconv.Itoa(len(lines)) + "]\n")
-	for _, l := range lines {
-		r.out.WriteString(l + "\n")
-	}
-	r.out.Flush()
 }

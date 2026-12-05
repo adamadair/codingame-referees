@@ -15,6 +15,7 @@ using System.Text;
 //   case <n>
 //   int <value> | int error
 //   upper <hex of ToUpper()>
+//   split <count> <hex parts of Split()>
 //
 // Run with LANG=en_US.UTF-8 so mono uses the en-US culture.
 public class Gen
@@ -55,6 +56,10 @@ public class Gen
 			o.WriteLine("case " + i);
 			try { o.WriteLine("int " + int.Parse(input)); } catch (Exception) { o.WriteLine("int error"); }
 			o.WriteLine("upper " + Hex(input.ToUpper()));
+			string[] parts = input.Split();
+			StringBuilder sp = new StringBuilder("split " + parts.Length);
+			foreach (string part in parts) sp.Append(" " + Hex(part));
+			o.WriteLine(sp);
 		}
 		o.Flush();
 	}

@@ -63,8 +63,9 @@ func MonoCommand(ctx context.Context, exe string) *exec.Cmd {
 	return cmd
 }
 
-// RunCollectionCommand plays a game against a RefereeCollection referee,
-// which speaks its own protocol instead of the runner's:
+// RunCollectionCommand plays a game against a referee that speaks the
+// "old referee" protocol of the RefereeCollection (cg-brutaltester -o,
+// cgarena -o) instead of the runner's:
 //
 //	referee <- "###Seed <seed>" (only when cfg.Params has seed=<seed>)
 //	referee <- "###Start <players>"
@@ -73,28 +74,22 @@ func MonoCommand(ctx context.Context, exe string) *exec.Cmd {
 //	referee <- the player's lines
 //	referee -> "###End <ranking, winner first>"
 //
-// The transcript uses the runner protocol's event kinds, so that it can be
-// compared with a Go port's: INPUT, OUTPUT, TIMEOUT and SCORES. There are no
-// INFO or UINPUT events. A timeout is sent to the referee as timeoutOutput,
-// since the protocol has none. The ranking becomes SCORES lines
-// "<player> <score>" in player order, where the winner scores players-1,
-// the next one players-2, and so on.
-func RunCollectionCommand(ctx context.Context, cmd *exec.Cmd, cfg Config, timeoutOutput []string) (*Transcript, error) {
+// The transcript uses the runner protocol's event kinds: INPUT, OUTPUT and
+// SCORES. The protocol has no timeouts, so a bot must not return nil. The
+// ranking becomes SCORES lines "<player> <score>" in player order, where
+// the winner scores players-1, the next one players-2, and so on. Blocks
+// holds no blocks; Stderr has the referee's error stream.
+func RunCollectionCommand(ctx context.Context, cmd *exec.Cmd, cfg Config) (*Transcript, error) {
 	ctx, cancel := context.WithTimeout(ctx, cfg.timeout())
 	defer cancel()
 	t := &Transcript{}
 	if len(cfg.Bots) != cfg.PlayerCount {
 		return t, fmt.Errorf("harness: %d bots for %d players", len(cfg.Bots), cfg.PlayerCount)
 	}
-	var start []string
-	for _, p := range cfg.Params {
-		k, v, ok := strings.Cut(p, "=")
-		if !ok || strings.TrimSpace(k) != "seed" {
-			return t, fmt.Errorf("harness: unsupported parameter %q", p)
-		}
-		start = append(start, "###Seed "+strings.TrimSpace(v))
+	start, err := collectionStart(cfg)
+	if err != nil {
+		return t, err
 	}
-	start = append(start, "###Start "+strconv.Itoa(cfg.PlayerCount))
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -119,7 +114,7 @@ func RunCollectionCommand(ctx context.Context, cmd *exec.Cmd, cfg Config, timeou
 			lines <- sc.Text()
 		}
 	}()
-	runErr := driveCollection(ctx, stdin, lines, cfg, start, timeoutOutput, t)
+	runErr := driveCollection(ctx, stdin, lines, cfg, start, t)
 	stdin.Close()
 
 	done := make(chan error, 1)
@@ -138,8 +133,77 @@ func RunCollectionCommand(ctx context.Context, cmd *exec.Cmd, cfg Config, timeou
 	return t, runErr
 }
 
+// RunCollectionFunc is RunCollectionCommand for an in-process referee, such
+// as a Go port. Whatever referee returns or prints on errOut is in Stderr.
+func RunCollectionFunc(ctx context.Context, referee func(in io.Reader, out, errOut io.Writer), cfg Config) (*Transcript, error) {
+	ctx, cancel := context.WithTimeout(ctx, cfg.timeout())
+	defer cancel()
+	t := &Transcript{}
+	if len(cfg.Bots) != cfg.PlayerCount {
+		return t, fmt.Errorf("harness: %d bots for %d players", len(cfg.Bots), cfg.PlayerCount)
+	}
+	start, err := collectionStart(cfg)
+	if err != nil {
+		return t, err
+	}
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	var stderr strings.Builder
+	errW := &lockedWriter{w: &stderr}
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		defer outW.Close()
+		defer inR.CloseWithError(io.ErrClosedPipe)
+		defer func() {
+			if p := recover(); p != nil {
+				fmt.Fprintf(errW, "referee panicked: %v\n", p)
+			}
+		}()
+		referee(inR, outW, errW)
+	}()
+	lines := make(chan string, 64)
+	go func() {
+		defer close(lines)
+		sc := bufio.NewScanner(outR)
+		sc.Buffer(make([]byte, 1<<20), 1<<26)
+		for sc.Scan() {
+			lines <- sc.Text()
+		}
+	}()
+
+	runErr := driveCollection(ctx, inW, lines, cfg, start, t)
+	inW.Close() // like cgarena, close the referee's input after ###End
+	go func() {
+		for range lines {
+		}
+	}()
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		outR.CloseWithError(io.ErrClosedPipe)
+		<-finished
+	}
+	t.Stderr = stderr.String()
+	return t, runErr
+}
+
+// collectionStart turns the seed parameter, the only one, into "###Seed".
+func collectionStart(cfg Config) ([]string, error) {
+	var start []string
+	for _, p := range cfg.Params {
+		k, v, ok := strings.Cut(p, "=")
+		if !ok || strings.TrimSpace(k) != "seed" {
+			return nil, fmt.Errorf("harness: unsupported parameter %q", p)
+		}
+		start = append(start, "###Seed "+v)
+	}
+	return append(start, "###Start "+strconv.Itoa(cfg.PlayerCount)), nil
+}
+
 func driveCollection(ctx context.Context, in io.Writer, out <-chan string, cfg Config,
-	start, timeoutOutput []string, t *Transcript) error {
+	start []string, t *Transcript) error {
 	send := func(lines ...string) {
 		_, _ = io.WriteString(in, strings.Join(lines, "\n")+"\n")
 	}
@@ -208,9 +272,7 @@ func driveCollection(ctx context.Context, in io.Writer, out <-chan string, cfg C
 			t.Events = append(t.Events, Event{Kind: "INPUT", Player: p, Lines: input})
 			output := cfg.Bots[p].Play(input, expected)
 			if output == nil {
-				t.Events = append(t.Events, Event{Kind: "TIMEOUT", Player: p})
-				send(timeoutOutput...)
-				continue
+				return errors.New("harness: the ### protocol has no timeouts")
 			}
 			t.Events = append(t.Events, Event{Kind: "OUTPUT", Player: p, Lines: output})
 			send(output...)

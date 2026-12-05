@@ -1,6 +1,7 @@
 // Package dotnet reproduces the .NET library behaviour that C# referees
 // depend on, as mono runs it: System.Random with a seed, int.Parse and
-// string.ToUpper in the en-US culture.
+// string.ToUpper in the en-US culture, string.Split() and
+// Console.ReadLine's line ends.
 //
 // testdata/expected.txt is produced by testdata/Gen.cs with mono:
 //
@@ -8,8 +9,11 @@
 package dotnet
 
 import (
+	"bufio"
 	"errors"
+	"io"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -159,3 +163,52 @@ func ParseInt(s string) (int32, error) {
 // ToUpper is string.ToUpper() in the en-US culture: a simple, one rune to
 // one rune mapping, so ß stays ß, while ı becomes I and ſ becomes S.
 func ToUpper(s string) string { return strings.ToUpper(s) }
+
+// Split is string.Split() with no arguments: it splits on every white
+// space character (char.IsWhiteSpace, which agrees with unicode.IsSpace)
+// and keeps empty parts, so "a  b" gives "a", "", "b".
+func Split(s string) []string {
+	parts := []string{}
+	start := 0
+	for i, c := range s {
+		if unicode.IsSpace(c) {
+			parts = append(parts, s[start:i])
+			start = i + len(string(c))
+		}
+	}
+	return append(parts, s[start:])
+}
+
+// LineReader reads lines like Console.ReadLine (StreamReader.ReadLine): a
+// line ends at "\n", "\r" or "\r\n".
+type LineReader struct {
+	r *bufio.Reader
+}
+
+// NewLineReader reads lines from r.
+func NewLineReader(r io.Reader) *LineReader { return &LineReader{r: bufio.NewReader(r)} }
+
+// ReadLine returns the next line. ok is false at the end of the input,
+// where ReadLine returns null.
+func (l *LineReader) ReadLine() (line string, ok bool, err error) {
+	var b strings.Builder
+	for {
+		c, err := l.r.ReadByte()
+		if err == io.EOF {
+			return b.String(), b.Len() > 0, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		switch c {
+		case '\n':
+			return b.String(), true, nil
+		case '\r':
+			if next, err := l.r.Peek(1); err == nil && next[0] == '\n' {
+				l.r.ReadByte()
+			}
+			return b.String(), true, nil
+		}
+		b.WriteByte(c)
+	}
+}

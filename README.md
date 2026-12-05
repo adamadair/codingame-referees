@@ -8,8 +8,31 @@ outcome and scores. Lines that only feed the viewer don't need to match.
 
 ## Commands
 
-Each ported referee is a command that speaks the CodinGame runner protocol
-on stdin and stdout, so local runners such as cg-brutaltester can use it.
+These referees are made to be run by
+[cgarena](https://github.com/adamadair/cgarena), which plays many games
+between bots and reports win rates.
+
+The Java ports work with cgarena's default mode. Given `-p1` and `-p2`,
+they start the bots themselves and play one game, like CodinGame's SDK
+referees. They print each player's score on its own line, then the UINPUT
+lines (`seed=...`), and with `-l` they write the JSON log that cgarena
+checks:
+
+```bash
+cgarena -r cg-hypersonic -p1 "python3 bot1.py" -p2 ./bot2 -n 100 -t 4 -s -l logs
+```
+
+Without `-p1`, they speak CodinGame's legacy runner protocol (`[[INIT]]`,
+`[[GET_GAME_INFO]]`, ...) on stdin and stdout, which cg-brutaltester's
+default mode drives.
+
+`cg-tron-battle` speaks the RefereeCollection's `###` protocol instead, like
+the C# referee it ports, so cgarena and cg-brutaltester run it in their old
+mode (`-o`):
+
+```bash
+cgarena -o -r cg-tron-battle -p1 ./bot1 -p2 ./bot2 -n 100 -s
+```
 
 | Command | Game |
 |---|---|
@@ -17,7 +40,7 @@ on stdin and stdout, so local runners such as cg-brutaltester can use it.
 | `cg-coders-of-the-caribbean` | Coders of the Caribbean (league level 3) |
 | `cg-hypersonic` | Hypersonic (game versions 1-4) |
 | `cg-code-busters` | Code Busters (multiplayer puzzle, final league) |
-| `cg-tron-battle` | Tron Battle (from the RefereeCollection C# referee) |
+| `cg-tron-battle` | Tron Battle (from the RefereeCollection C# referee; an old `###` referee for `cgarena -o`) |
 
 ```bash
 go install github.com/adamadair/codingame-referees/cmd/cg-game-of-drones@latest
@@ -41,15 +64,17 @@ go install github.com/adamadair/codingame-referees/cmd/cg-tron-battle@latest
 
 Every command has `-h` for its parameters and usage.
 
-`-l <file>` appends errors to a log file as well as stderr. By default no
-log file is written.
+`-l <file>` appends errors to a log file as well as stderr. In cgarena
+mode (with `-p1`), it is the game's JSON log instead. By default no log
+file is written.
 
 ## Layout
 
 | Package | Purpose |
 |---|---|
 | `cmd/cg-*` | One command per ported referee |
-| `internal/cli` | Shared command behaviour: `-l`, `-h` and exit codes |
+| `internal/cli` | Shared command behaviour: `-l`, `-h`, exit codes, and the cgarena mode's `-p1`..`-p4` and `-seed` |
+| `internal/arena` | The cgarena mode: starts the bots, drives a runner-protocol referee with CodinGame's time limits, prints the scores and writes the JSON log |
 | `internal/games/*` | The ported game referees |
 | `internal/cgref` | Port of the framework embedded in the Java referees (`AbstractReferee`, `MultiReferee`) and its stdin/stdout protocol |
 | `internal/harness` | Plays the game runner's side of the protocol against a Java or Go referee (or a RefereeCollection C# referee's `###` protocol), records the game and compares two games |
@@ -60,7 +85,7 @@ log file is written.
 | `internal/jprops` | `java.util.Properties.load` parsing rules |
 | `internal/jscanner` | `java.util.Scanner`'s `nextLine` and `nextInt`, used to read runner commands |
 | `internal/jstrings` | Java `String.split`, `parseInt`/`parseLong` (with Java's error messages), and UTF-16 `length()`/`substring()` |
-| `internal/dotnet` | .NET's seeded `System.Random`, `int.Parse` and en-US `ToUpper`, as mono runs them |
+| `internal/dotnet` | .NET's seeded `System.Random`, `int.Parse`, en-US `ToUpper`, `Split()` and `Console.ReadLine` line ends, as mono runs them |
 
 ## Tests
 
@@ -161,6 +186,9 @@ to redirect a hard-coded Java log path at test time.
 - Copy message strings byte for byte: Code Busters' invalid-input text has
   a non-breaking space before `RELEASE`.
 - C# referees (RefereeCollection) have their own traps:
+  - Keep their `###` protocol: it is what `cgarena -o` and
+    `cg-brutaltester -o` speak. One process can play several games, and
+    the static `Random` carries over between them.
   - `new Random(seed)` is Knuth's subtractive generator, and its setup
     relies on wrapping `int` arithmetic. Use `internal/dotnet`, not
     `jrandom`.

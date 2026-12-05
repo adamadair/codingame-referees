@@ -41,153 +41,272 @@ double 3feda8a464fb5149 3fb967e2d832cfc6 3fe62376d8ac46ee
 case 0
 int 0
 upper x30
+split 1 x30
 case 1
 int 42
 upper x3432
+split 1 x3432
 case 2
 int -7
 upper x2d37
+split 1 x2d37
 case 3
 int 7
 upper x2b37
+split 1 x2b37
 case 4
 int 12
 upper x203132
+split 2 x x3132
 case 5
 int 12
 upper x313220
+split 2 x3132 x
 case 6
 int 12
 upper x0931320a
+split 3 x x3132 x
 case 7
 int error
 upper x312032
+split 2 x31 x32
 case 8
 int error
 upper x
+split 1 x
 case 9
 int error
 upper x2d
+split 1 x2d
 case 10
 int error
 upper x2b
+split 1 x2b
 case 11
 int error
 upper x2b2d31
+split 1 x2b2d31
 case 12
 int error
 upper x2d2d31
+split 1 x2d2d31
 case 13
 int 2147483647
 upper x32313437343833363437
+split 1 x32313437343833363437
 case 14
 int error
 upper x32313437343833363438
+split 1 x32313437343833363438
 case 15
 int -2147483648
 upper x2d32313437343833363438
+split 1 x2d32313437343833363438
 case 16
 int error
 upper x2d32313437343833363439
+split 1 x2d32313437343833363439
 case 17
 int 7
 upper x303037
+split 1 x303037
 case 18
 int error
 upper x313241
+split 1 x313261
 case 19
 int error
 upper x30583130
+split 1 x30783130
 case 20
 int error
 upper xefbc91efbc92
+split 1 xefbc91efbc92
 case 21
 int 12
 upper x313200
+split 1 x313200
 case 22
 int 12
 upper x31320000
+split 1 x31320000
 case 23
 int 12
 upper x2031322000
+split 3 x x3132 x00
 case 24
 int error
 upper x00203132
+split 2 x00 x3132
 case 25
 int 0
 upper x2d30
+split 1 x2d30
 case 26
 int error
 upper x315f303030
+split 1 x315f303030
 case 27
 int error
 upper x3939393939393939393939393939393939393939
+split 1 x3939393939393939393939393939393939393939
 case 28
 int error
 upper xd9a3
+split 1 xd9a3
 case 29
 int 5
 upper x202b3520
+split 3 x x2b35 x
 case 30
 int error
 upper xc2a03132
+split 2 x x3132
 case 31
 int error
 upper x3132c2a0
+split 2 x3132 x
 case 32
 int 12
 upper x0b31320c
+split 3 x x3132 x
 case 33
 int 12
 upper x0d31320d
+split 3 x x3132 x
 case 34
 int error
 upper x5550
+split 1 x7570
 case 35
 int error
 upper x5550
+split 1 x5550
 case 36
 int error
 upper x5550
+split 1 x5570
 case 37
 int error
 upper x5249474854
+split 1 x72c4b1676874
 case 38
 int error
 upper x52c4b0474854
+split 1 x72c4b0676874
 case 39
 int error
 upper x4c454654
+split 1 x6c656674
 case 40
 int error
 upper x53
+split 1 xc5bf
 case 41
 int error
 upper x444f574e
+split 1 x646f776e
 case 42
 int error
 upper xc784
+split 1 xc786
 case 43
 int error
 upper xc39f
+split 1 xc39f
 case 44
 int error
 upper xc4b0
+split 1 xc4b0
 case 45
 int error
 upper x49
+split 1 xc4b1
 case 46
 int error
 upper xefac80
+split 1 xefac80
 case 47
 int error
 upper xc389
+split 1 xc3a9
 case 48
 int error
 upper xcea9
+split 1 xcea9
 case 49
 int error
 upper xcea9
+split 1 xcf89
 case 50
 int error
 upper x49c4b0
+split 1 xc4b1c4b0
+case 51
+int error
+upper x23232353454544203432
+split 2 x23232353656564 x3432
+case 52
+int error
+upper x2323235345454420203432
+split 3 x23232353656564 x x3432
+case 53
+int error
+upper x23232353454544c2a03432
+split 2 x23232353656564 x3432
+case 54
+int error
+upper x2023232353454544203432
+split 3 x x23232353656564 x3432
+case 55
+int error
+upper x41e280a842
+split 2 x61 x62
+case 56
+int error
+upper x41e1a08e42
+split 1 x61e1a08e62
+case 57
+int error
+upper x41efbbbf42
+split 1 x61efbbbf62
+case 58
+int error
+upper x41e2808b42
+split 1 x61e2808b62
+case 59
+int error
+upper x2020582020
+split 5 x x x78 x x
+case 60
+int error
+upper x41e3808042
+split 2 x61 x62
+case 61
+int error
+upper x41c28542
+split 2 x61 x62
+case 62
+int error
+upper x41e19a8042
+split 2 x61 x62
+case 63
+int error
+upper x41e280af42
+split 2 x61 x62
+case 64
+int error
+upper x41e280a942
+split 2 x61 x62
+case 65
+int error
+upper x411c42
+split 1 x611c62
+case 66
+int error
+upper x411f42
+split 1 x611f62
+case 67
+int error
+upper x4109420b430c44
+split 4 x61 x62 x63 x64

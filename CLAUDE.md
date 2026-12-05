@@ -4,6 +4,15 @@ Go ports of the official CodinGame Java referees. Read README.md first: it
 covers the layout, the porting steps, the `cgref.Options` table and the Java
 traps found so far. This file adds the working rules.
 
+## Purpose
+- The referees exist to be run by cgarena
+  (https://github.com/adamadair/cgarena). It accepts two contracts: its
+  default mode (the referee gets `-p1 <cmd> -p2 <cmd> -seed <n> [-l <log>.json]`,
+  starts the bots and prints one score per line) and `-o` (the `###`
+  protocol). Runner-protocol ports get the default mode through
+  `cli.MainArena`; RefereeCollection ports keep their `###` protocol.
+  Check a new command with a real cgarena run.
+
 ## Goal: same game per seed
 - The Java referee is the spec, bugs and quirks included. Given the same
   parameters (or seed) and the same bot outputs, a port must give players
@@ -44,7 +53,10 @@ traps found so far. This file adds the working rules.
     `internal/dotnet` .NET library behaviour;
   - `internal/cgref` is for referees built on the shared framework;
   - each game lives in `internal/games/<name>` with a command at
-    `cmd/cg-<name>`, which has a `-h` help text and a `-l` log option.
+    `cmd/cg-<name>`, which has a `-h` help text (starting with how to use
+    it with cgarena) and a `-l` log option;
+  - `internal/arena` is the cgarena mode, shared by all runner-protocol
+    commands.
 - Port line by line and keep Java's names and structure, so a port can be
   checked against the Java source side by side.
 - Use `jrandom`, `jstrings.ParseInt`/`ParseLong`/`Split` and `jscanner`
